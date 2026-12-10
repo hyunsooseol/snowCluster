@@ -35,30 +35,44 @@ arimaClass <- if (requireNamespace('jmvcore', quietly = TRUE))
         f   <- stats::frequency(y_ts)
         lag <- if (self$options$lbLag > 0) self$options$lbLag else max(10, 2 * f)
         
-        fitdf <- length(stats::coef(model))
-        
-        lb <- stats::Box.test(
-          res,
-          lag = lag,
-          type = "Ljung-Box",
-          fitdf = fitdf
-        )
-        
-        shap <- if (n <= 5000) stats::shapiro.test(res) else NULL
+        fitdf <- forecast::modeldf(model)
+        has_variation <- n > 1L && any(res != res[1L])
+        lb_metric <- sprintf("Ljung-Box (lag=%d)", lag)
+        lb <- list(statistic = NA_real_, parameter = NA_real_, p.value = NA_real_)
+
+        if (lag <= fitdf || lag >= n) {
+          lb_metric <- sprintf(
+            "Ljung-Box unavailable (lag=%d, requires lag above %d and below %d)",
+            lag, fitdf, n
+          )
+        } else if (!has_variation) {
+          lb_metric <- "Ljung-Box unavailable (constant residuals)"
+        } else {
+          lb <- stats::Box.test(
+            res,
+            lag = lag,
+            type = "Ljung-Box",
+            fitdf = fitdf
+          )
+        }
+
+        shap <- NULL
+        if (n >= 3L && n <= 5000L && has_variation)
+          shap <- stats::shapiro.test(res)
         
         out <- data.frame(
-          Metric    = c(sprintf("Ljung-Box (lag=%d)", lag),
+          Metric    = c(lb_metric,
                         if (!is.null(shap)) "Shapiro-Wilk normality" else NULL,
                         "Residual mean", "Residual sd"),
           Statistic = c(unname(lb$statistic),
                         if (!is.null(shap)) unname(shap$statistic) else NULL,
                         mean(res), stats::sd(res)),
           df        = c(unname(lb$parameter),
-                        if (!is.null(shap)) length(res) else NA,
-                        NA, NA),
+                        if (!is.null(shap)) NA_real_ else NULL,
+                        NA_real_, NA_real_),
           p_value   = c(lb$p.value,
-                        if (!is.null(shap)) shap$p.value else NA,
-                        NA, NA),
+                        if (!is.null(shap)) shap$p.value else NULL,
+                        NA_real_, NA_real_),
           check.names = FALSE
         )
         rownames(out) <- NULL
@@ -192,20 +206,21 @@ arimaClass <- if (requireNamespace('jmvcore', quietly = TRUE))
             tbl <- self$results$resid$diagTable
             if (!is.null(tbl)) {
               tbl$setVisible(FALSE)
-              try(tbl$clear(), silent = TRUE)
-              try({ for (rk in c("row1","row2","row3","row4")) tbl$deleteRow(rk) }, silent = TRUE)
+              tbl$deleteRows()
               
               diagdf <- private$.resid_diag_table(sim$mymodel, sim$tsdata)
               if (!is.null(diagdf) && nrow(diagdf) > 0) {
                 for (i in seq_len(nrow(diagdf))) {
-                  tbl$addRow(rowKey = paste0("row", i), values = list(
-                    Metric    = diagdf$Metric[i],
-                    Statistic = diagdf$Statistic[i],
-                    df        = diagdf$df[i],
-                    p_value   = diagdf$p_value[i]
-                  ))
+                  # Use blank cells for diagnostics that do not report a value.
+                  values <- lapply(as.list(diagdf[i, , drop = FALSE]), function(value) {
+                    if (is.na(value)) "" else value
+                  })
+                  tbl$addRow(rowKey = paste0("row", i), values = values)
                 }
-                tbl$setNote("Guide", "If p < 0.05, reconsider the model; significant autocorrelation or non-normal residuals suggests mis-specification.")
+                tbl$setNote("Guide", paste(
+                  "A Ljung-Box p-value below 0.05 indicates evidence of residual autocorrelation.",
+                  "A Shapiro-Wilk p-value below 0.05 indicates evidence against residual normality."
+                ))
                 tbl$setVisible(TRUE)
               }
             }
