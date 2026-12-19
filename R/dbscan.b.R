@@ -49,7 +49,7 @@ dbscanClass <- if (requireNamespace('jmvcore', quietly=TRUE))
         # 1) variables check
         if (is.null(self$options$vars) || length(self$options$vars) < 1) {
           if (!is.null(self$results$text))
-            self$results$text$setContent("Select one or more variables to run DBSCAN.")
+            self$results$text$setNote("info", "Select one or more variables to run DBSCAN.")
           return()
         }
         
@@ -227,28 +227,25 @@ dbscanClass <- if (requireNamespace('jmvcore', quietly=TRUE))
         
         # ---------- Summary ----------
         if (!is.null(self$results$text)) {
-          k      <- length(unique(cl[cl > 0]))
-          noiseN <- sum(cl == 0)
-          sz     <- table(cl[cl > 0])
-          szStr  <- if (length(sz) > 0)
-            paste(paste0("C", names(sz), " = ", as.integer(sz)), collapse = "\n")
-          else "(no clusters)"
-          
-          autoLine <- if (isTRUE(self$options$autoEps) && !is.null(private$.kinfo) && private$.kinfo$auto)
-            paste0(" (auto from kNN q=", private$.kinfo$q, ")")
-          else ""
-          
-          summ <- paste0(
-            "DBSCAN summary\n",
-            "------------------------------\n",
-            "N (complete) = ", sum(keep), ", p = ", ncol(dat), "\n",
-            "eps (used) = ", signif(epsUsed, 6), autoLine, ", minPts = ", minPts, "\n",
-            "distance = ", metric, ", standardize = ", standardize, "\n",
-            "clusters found = ", k, "\n",
-            "noise points = ", noiseN, "\n\n",
-            "Cluster sizes:\n", szStr
+          self$results$text$setRow(rowNo = 1, values = list(
+            n = sum(keep),
+            p = ncol(dat),
+            eps = epsUsed,
+            minPts = minPts,
+            clusters = length(unique(cl[cl > 0])),
+            noise = sum(cl == 0)
+          ))
+
+          distanceLabel <- switch(metric,
+            euclidean = "Euclidean", manhattan = "Manhattan",
+            maximum = "Maximum", binary = "Binary",
+            gower = "Gower", bray = "Bray-Curtis", metric
           )
-          self$results$text$setContent(summ)
+          note <- paste0("Distance: ", distanceLabel, ". Standardize option: ",
+                         if (standardize) "Yes." else "No.")
+          if (autoFlag)
+            note <- paste0(note, " ε estimated from kNN distances (q = ", q, ").")
+          self$results$text$setNote("info", note)
         }
         
         # ---------- Auto ε details table ----------

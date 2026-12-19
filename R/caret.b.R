@@ -441,6 +441,7 @@ caretClass <- if (requireNamespace('jmvcore', quietly = TRUE))
           trans,
           mecon,
           method,
+          identical(method, "ranger") && isTRUE(self$options$plot1),
           cm1,
           self$options$plot,
           self$options$plot4,
@@ -1130,13 +1131,24 @@ caretClass <- if (requireNamespace('jmvcore', quietly = TRUE))
         )
         
         # Training dataset---------------
-        fit <- private$.withMLSeed(1237L, caret::train(
-          formula,
-          data = train,
-          method = method,
-          tuneLength = tune,
-          trControl = ctrl
-        ))
+        if (identical(method, "ranger") && isTRUE(self$options$plot1)) {
+          fit <- private$.withMLSeed(1237L, caret::train(
+            formula,
+            data = train,
+            method = method,
+            tuneLength = tune,
+            trControl = ctrl,
+            importance = "permutation"
+          ))
+        } else {
+          fit <- private$.withMLSeed(1237L, caret::train(
+            formula,
+            data = train,
+            method = method,
+            tuneLength = tune,
+            trControl = ctrl
+          ))
+        }
         
         # Compare ROC/calibration model: only when needed
         need_comp <- isTRUE(self$options$plot) || isTRUE(self$options$plot4)

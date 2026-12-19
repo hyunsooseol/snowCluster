@@ -57,7 +57,7 @@ dbscan(
 A results object containing:
 \tabular{llllll}{
   \code{results$instructions} \tab \tab \tab \tab \tab a html \cr
-  \code{results$text} \tab \tab \tab \tab \tab a preformatted \cr
+  \code{results$text} \tab \tab \tab \tab \tab a table \cr
   \code{results$cm} \tab \tab \tab \tab \tab an output \cr
   \code{results$sizeTable} \tab \tab \tab \tab \tab a table \cr
   \code{results$profileTable} \tab \tab \tab \tab \tab a table \cr
@@ -69,9 +69,9 @@ A results object containing:
 
 Tables can be converted to data frames with \code{asDF} or \code{\link{as.data.frame}}. For example:
 
-\code{results$sizeTable$asDF}
+\code{results$text$asDF}
 
-\code{as.data.frame(results$sizeTable)}
+\code{as.data.frame(results$text)}
 }
 \description{
 Density-based Clustering

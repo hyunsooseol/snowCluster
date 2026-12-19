@@ -186,10 +186,45 @@ dbscanResults <- if (requireNamespace("jmvcore", quietly=TRUE)) R6::R6Class(
                 name="instructions",
                 title="Instructions",
                 visible=TRUE))
-            self$add(jmvcore::Preformatted$new(
+            self$add(jmvcore::Table$new(
                 options=options,
                 name="text",
-                title=""))
+                title="DBSCAN Summary",
+                rows=1,
+                refs="dbscan",
+                clearWith=list(
+                    "vars",
+                    "eps",
+                    "minPts",
+                    "dist",
+                    "standardize",
+                    "autoEps",
+                    "epsQuantile"),
+                columns=list(
+                    list(
+                        `name`="n", 
+                        `title`="Complete cases", 
+                        `type`="integer"),
+                    list(
+                        `name`="p", 
+                        `title`="Variables", 
+                        `type`="integer"),
+                    list(
+                        `name`="eps", 
+                        `title`="\u03B5 (used)", 
+                        `type`="number"),
+                    list(
+                        `name`="minPts", 
+                        `title`="Minimum points", 
+                        `type`="integer"),
+                    list(
+                        `name`="clusters", 
+                        `title`="Clusters", 
+                        `type`="integer"),
+                    list(
+                        `name`="noise", 
+                        `title`="Noise points", 
+                        `type`="integer"))))
             self$add(jmvcore::Output$new(
                 options=options,
                 name="cm",
@@ -383,7 +418,7 @@ dbscanBase <- if (requireNamespace("jmvcore", quietly=TRUE)) R6::R6Class(
 #' @return A results object containing:
 #' \tabular{llllll}{
 #'   \code{results$instructions} \tab \tab \tab \tab \tab a html \cr
-#'   \code{results$text} \tab \tab \tab \tab \tab a preformatted \cr
+#'   \code{results$text} \tab \tab \tab \tab \tab a table \cr
 #'   \code{results$cm} \tab \tab \tab \tab \tab an output \cr
 #'   \code{results$sizeTable} \tab \tab \tab \tab \tab a table \cr
 #'   \code{results$profileTable} \tab \tab \tab \tab \tab a table \cr
@@ -395,9 +430,9 @@ dbscanBase <- if (requireNamespace("jmvcore", quietly=TRUE)) R6::R6Class(
 #'
 #' Tables can be converted to data frames with \code{asDF} or \code{\link{as.data.frame}}. For example:
 #'
-#' \code{results$sizeTable$asDF}
+#' \code{results$text$asDF}
 #'
-#' \code{as.data.frame(results$sizeTable)}
+#' \code{as.data.frame(results$text)}
 #'
 #' @export
 dbscan <- function(

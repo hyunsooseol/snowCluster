@@ -10,8 +10,37 @@ items:
       visible: True
       
     - name:  text
-      title: ''
-      type:  Preformatted
+      title: DBSCAN Summary
+      type: Table
+      rows: 1
+      refs: dbscan
+      clearWith:
+        - vars
+        - eps
+        - minPts
+        - dist
+        - standardize
+        - autoEps
+        - epsQuantile
+      columns:
+        - name: n
+          title: Complete cases
+          type: integer
+        - name: p
+          title: Variables
+          type: integer
+        - name: eps
+          title: ε (used)
+          type: number
+        - name: minPts
+          title: Minimum points
+          type: integer
+        - name: clusters
+          title: Clusters
+          type: integer
+        - name: noise
+          title: Noise points
+          type: integer
 
     - name: cm
       title: Cluster membership
