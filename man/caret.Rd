@@ -122,7 +122,7 @@ A results object containing:
   \code{results$instructions} \tab \tab \tab \tab \tab a html \cr
   \code{results$progressBarHTML} \tab \tab \tab \tab \tab a html \cr
   \code{results$text1} \tab \tab \tab \tab \tab a preformatted \cr
-  \code{results$text} \tab \tab \tab \tab \tab a preformatted \cr
+  \code{results$text} \tab \tab \tab \tab \tab a table \cr
   \code{results$over1} \tab \tab \tab \tab \tab a table \cr
   \code{results$over} \tab \tab \tab \tab \tab a table \cr
   \code{results$tra} \tab \tab \tab \tab \tab a table \cr
@@ -145,9 +145,9 @@ A results object containing:
 
 Tables can be converted to data frames with \code{asDF} or \code{\link{as.data.frame}}. For example:
 
-\code{results$over1$asDF}
+\code{results$text$asDF}
 
-\code{as.data.frame(results$over1)}
+\code{as.data.frame(results$text)}
 }
 \description{
 Machine Learning

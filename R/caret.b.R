@@ -6,6 +6,7 @@ caretClass <- if (requireNamespace('jmvcore', quietly = TRUE))
     private = list(
       .allCache = NULL,
       .allCacheKey = NULL,
+      .allCacheData = NULL,
       .compCache = NULL,
       .compCacheKey = NULL,
       .htmlwidget = NULL,
@@ -45,6 +46,24 @@ caretClass <- if (requireNamespace('jmvcore', quietly = TRUE))
         
       },
       
+      # MLeval prints plots internally even when only its return value is needed.
+      # Use a private file device and restore the previous graphics device.
+      .evalWithoutDisplay = function(...) {
+        previous <- grDevices::dev.cur()
+        tmp <- tempfile(fileext = ".pdf")
+        device <- NULL
+        on.exit({
+          if (!is.null(device) && device %in% grDevices::dev.list())
+            grDevices::dev.off(which = device)
+          if (previous > 1L && previous %in% grDevices::dev.list())
+            grDevices::dev.set(which = previous)
+          unlink(tmp)
+        }, add = TRUE)
+        grDevices::pdf(file = tmp, width = 7, height = 7)
+        device <- grDevices::dev.cur()
+        MLeval::evalm(...)
+      },
+
       .getEvalComp = function() {
         all <- private$.allCache
         
@@ -67,7 +86,7 @@ caretClass <- if (requireNamespace('jmvcore', quietly = TRUE))
         )
         
         if (is.null(private$.evalCacheKey) || private$.evalCacheKey != key) {
-          private$.evalCache <- MLeval::evalm(
+          private$.evalCache <- private$.evalWithoutDisplay(
             list(all$fit, all$comp),
             gnames = c(self$options$method, self$options$cm1)
           )
@@ -95,7 +114,7 @@ caretClass <- if (requireNamespace('jmvcore', quietly = TRUE))
         
         if (is.null(private$.evalFitCacheKey) || private$.evalFitCacheKey != key) {
           private$.evalFitCache <- tryCatch(
-            MLeval::evalm(all$fit),
+            private$.evalWithoutDisplay(all$fit),
             error = function(e) NULL
           )
           private$.evalFitCacheKey <- key
@@ -126,7 +145,7 @@ caretClass <- if (requireNamespace('jmvcore', quietly = TRUE))
         
         if (is.null(private$.evalTestCacheKey) || private$.evalTestCacheKey != key) {
           private$.evalTestCache <- tryCatch(
-            MLeval::evalm(roct),
+            private$.evalWithoutDisplay(roct),
             error = function(e) NULL
           )
           private$.evalTestCacheKey <- key
@@ -136,6 +155,246 @@ caretClass <- if (requireNamespace('jmvcore', quietly = TRUE))
       },
       
       #---------------------------------------------
+
+      .curveState = function(p, calibration = FALSE) {
+        if (is.null(p)) return(NULL)
+        d <- p$data
+        cols <- if (calibration) c('predmean', 'realmean', 'Group') else c('FPR', 'SENS', 'Group')
+        if (!is.data.frame(d) || !all(cols %in% names(d))) return(NULL)
+        d <- data.frame(x = d[[cols[1]]], y = d[[cols[2]]],
+                        model = as.character(d[[cols[3]]]), stringsAsFactors = FALSE)
+        d <- d[is.finite(d$x) & is.finite(d$y) & !is.na(d$model), , drop=FALSE]
+        if (!nrow(d)) return(NULL)
+        lev <- unique(d$model)
+        labels <- lev
+        sc <- p$scales$get_scales('colour')
+        if (!is.null(sc)) {
+          # Preserve MLeval's model/AUC legend labels where available.
+          built <- tryCatch(ggplot2::ggplot_build(p), error=function(e) NULL)
+          if (!is.null(built)) {
+            trained <- built$plot$scales$get_scales('colour')
+            if (!is.null(trained)) {
+              breaks <- trained$get_breaks()
+              labs <- trained$get_labels(breaks)
+              if (length(breaks) == length(labs)) {
+                ix <- match(lev, as.character(breaks))
+                labels[!is.na(ix)] <- as.character(labs[ix[!is.na(ix)]])
+              }
+            }
+          }
+        }
+        d$model <- factor(d$model, levels=lev)
+        list(data=d, labels=labels, levels=lev, calibration=calibration,
+             xlab=if(calibration) 'Predicted probability' else 'False positive rate',
+             ylab=if(calibration) 'True probability in each bin' else 'True positive rate')
+      },
+
+      # Store only ROC coordinates and the original MLeval AUC for each group.
+      # The displayed label is part of the data, not a transient scale setting.
+      .rocState = function(ev, modelName = NULL) {
+        if (is.null(ev) || is.null(ev$roc)) return(NULL)
+        d <- ev$roc$data
+        if (!is.data.frame(d) || !all(c('FPR', 'SENS', 'Group') %in% names(d)))
+          return(NULL)
+        d <- data.frame(x = d$FPR, y = d$SENS,
+                        model = as.character(d$Group), stringsAsFactors = FALSE)
+        d <- d[is.finite(d$x) & is.finite(d$y) & !is.na(d$model), , drop = FALSE]
+        if (!nrow(d)) return(NULL)
+
+        groups <- unique(d$model)
+        # Match by the actual MLeval group key, never by curve/legend position.
+        metricNames <- names(ev$optres)
+        groups <- unique(c(intersect(metricNames, groups), groups))
+        labels <- setNames(groups, groups)
+        originalScale <- ev$roc$scales$get_scales('colour')
+        originalLabels <- if (!is.null(originalScale)) originalScale$labels else NULL
+        for (group in groups) {
+          model <- if (length(groups) == 1L && !is.null(modelName))
+            as.character(modelName)[1L] else group
+          auc <- NA_real_
+          for (result in list(ev$optres, ev$stdres)) {
+            metrics <- result[[group]]
+            if (!is.null(metrics) && 'AUC-ROC' %in% rownames(metrics) &&
+                'Score' %in% colnames(metrics)) {
+              value <- suppressWarnings(as.numeric(as.character(metrics['AUC-ROC', 'Score'])))
+              if (length(value) == 1L && is.finite(value)) {
+                auc <- value
+                break
+              }
+            }
+          }
+          if (is.finite(auc)) {
+            labels[[group]] <- paste0(model, '\nAUC-ROC = ', format(auc, trim = TRUE))
+          } else if (is.character(originalLabels)) {
+            prefix <- paste0(group, '\n')
+            hit <- which(startsWith(originalLabels, prefix))
+            if (length(hit))
+              labels[[group]] <- paste0(model, substring(originalLabels[hit[1L]], nchar(group) + 1L))
+            else
+              labels[[group]] <- paste0(model, '\nAUC-ROC = NA')
+          } else {
+            labels[[group]] <- paste0(model, '\nAUC-ROC = NA')
+          }
+        }
+        # Embed the full display labels in the persistent data itself.
+        d$legend <- unname(labels[d$model])
+        list(data = d, levels = groups, labels = unname(labels[groups]),
+             colours = rep(c('red', '#7561C4'), length.out = length(groups)))
+      },
+
+      # Dedicated renderer: no evaluation, model fitting or external device.
+      .renderROC = function(image) {
+        st <- image$state
+        if (is.null(st) || is.null(st$data) || !nrow(st$data)) return(FALSE)
+        d <- st$data
+        if (!all(c('x', 'y', 'model') %in% names(d))) return(FALSE)
+        if (is.null(d$legend)) {
+          # Compatibility with earlier saved states; missing AUC requires a fresh run.
+          d$legend <- if (length(st$levels) == length(st$labels))
+            as.character(st$labels[match(as.character(d$model), st$levels)]) else as.character(d$model)
+        }
+        lev <- unique(as.character(st$labels))
+        lev <- unique(c(lev[lev %in% d$legend], as.character(d$legend)))
+        lev <- lev[!is.na(lev)]
+        if (!length(lev)) return(FALSE)
+        d$legend <- factor(as.character(d$legend), levels = lev)
+        colours <- st$colours
+        if (is.null(colours) || length(colours) != length(lev))
+          colours <- rep(c('red', '#7561C4'), length.out = length(lev))
+        p <- ggplot2::ggplot(d, ggplot2::aes(x = x, y = y, colour = legend, group = model)) +
+          ggplot2::geom_line(size = 0.9) +
+          ggplot2::geom_abline(intercept = 0, slope = 1, colour = 'grey70', size = 0.6) +
+          ggplot2::scale_colour_manual(values = setNames(colours, lev), breaks = lev, name = NULL) +
+          ggplot2::coord_equal(xlim = c(0, 1), ylim = c(0, 1)) +
+          ggplot2::labs(x = 'False positive rate', y = 'True positive rate') +
+          ggplot2::theme_bw() +
+          ggplot2::theme(panel.grid = ggplot2::element_blank(),
+                         legend.title = ggplot2::element_blank(),
+                         axis.text.x = ggplot2::element_text(angle = 90, vjust = 0.5, hjust = 1))
+        print(p)
+        TRUE
+      },
+
+      .renderCurve = function(image, ggtheme = NULL) {
+        st <- image$state
+        if (is.null(st) || !nrow(st$data)) return(FALSE)
+        p <- ggplot2::ggplot(st$data, ggplot2::aes(x=x, y=y, colour=model, group=model)) +
+          ggplot2::geom_abline(intercept=0, slope=1, colour='grey60') +
+          ggplot2::geom_line() +
+          ggplot2::scale_colour_discrete(breaks=st$levels, labels=st$labels) +
+          ggplot2::labs(x=st$xlab, y=st$ylab, colour='Group')
+        if (isTRUE(st$calibration)) p <- p + ggplot2::geom_point()
+        p <- p + ggplot2::coord_cartesian(xlim=c(0,1), ylim=c(0,1))
+        if (!is.null(ggtheme)) p <- p + ggtheme
+        print(p)
+        TRUE
+      },
+
+      .saveMLPlots = function(fit) {
+        for (nm in c('plot','plot2','plot4','plot8')) self$results[[nm]]$setState(NULL)
+        if (isTRUE(self$options$plot) || isTRUE(self$options$plot4)) {
+          ev <- tryCatch(private$.getEvalComp(), error=function(e) NULL)
+          if (isTRUE(self$options$plot))
+            self$results$plot$setState(private$.rocState(ev))
+          if (isTRUE(self$options$plot4))
+            self$results$plot4$setState(private$.curveState(ev$cc, TRUE))
+        }
+        if (isTRUE(self$options$plot8)) {
+          ev <- tryCatch(private$.getEvalFit(), error=function(e) NULL)
+          self$results$plot8$setState(private$.rocState(ev, self$options$method))
+        }
+        if (isTRUE(self$options$plot2) && inherits(fit, 'train')) {
+          params <- intersect(names(fit$bestTune), names(fit$results))
+          metric <- fit$metric
+          if (length(params) && length(metric)==1L && metric %in% names(fit$results)) {
+            self$results$plot2$setState(list(data=fit$results[,unique(c(params,metric)),drop=FALSE],
+                                            params=params, metric=metric))
+          }
+        }
+      },
+
+      .fillModelInfo = function(fit) {
+        if (!inherits(fit,'train') || !is.data.frame(fit$results)) return(invisible(NULL))
+        tab <- self$results$text
+        d <- fit$results
+        params <- intersect(names(fit$bestTune), names(d))
+        cols <- c(params, setdiff(names(d), params))
+        for (nm in cols) {
+          numeric <- is.numeric(d[[nm]])
+          tab$addColumn(name=nm, title=nm, type=if(numeric) 'number' else 'text')
+        }
+        best <- rep(TRUE,nrow(d))
+        if (!length(params)) best[] <- FALSE
+        for (nm in params) {
+          v <- d[[nm]]; target <- fit$bestTune[[nm]][1]
+          same <- if (is.numeric(v) && is.numeric(target))
+            abs(v-target) <= sqrt(.Machine$double.eps)*pmax(1,abs(v),abs(target)) else
+            as.character(v)==as.character(target)
+          best <- best & !is.na(same) & same
+        }
+        for (i in seq_len(nrow(d))) {
+          row <- lapply(d[i,cols,drop=FALSE], function(v) if(is.factor(v)) as.character(v) else v)
+          key <- as.character(i)
+          tab$addRow(rowKey=key,values=row)
+          if (isTRUE(best[i]) && length(cols))
+            tab$addFootnote(rowKey=key,col=if(fit$metric %in% cols) fit$metric else cols[1],
+                            note='Optimal tuning parameters selected by caret.')
+        }
+      },
+
+      # Keep ML randomness and ranger thread settings local to this analysis.
+      .withMLSeed = function(seed, code) {
+        oldKind <- RNGkind()
+        hadSeed <- exists(".Random.seed", envir = .GlobalEnv, inherits = FALSE)
+        if (hadSeed)
+          oldSeed <- get(".Random.seed", envir = .GlobalEnv, inherits = FALSE)
+        oldThreads <- Sys.getenv("R_RANGER_NUM_THREADS", unset = NA_character_)
+        oldOptions <- options(ranger.num.threads = 1L)
+        on.exit({
+          if (is.na(oldThreads)) {
+            Sys.unsetenv("R_RANGER_NUM_THREADS")
+          } else {
+            Sys.setenv(R_RANGER_NUM_THREADS = oldThreads)
+          }
+          options(oldOptions)
+          do.call(RNGkind, as.list(oldKind))
+          if (hadSeed) {
+            assign(".Random.seed", oldSeed, envir = .GlobalEnv)
+          } else if (exists(".Random.seed", envir = .GlobalEnv, inherits = FALSE)) {
+            rm(list = ".Random.seed", envir = .GlobalEnv)
+          }
+        }, add = TRUE)
+        Sys.setenv(R_RANGER_NUM_THREADS = "1")
+        set.seed(seed, kind = "Mersenne-Twister", normal.kind = "Inversion",
+                 sample.kind = "Rejection")
+        force(code)
+      },
+
+      # Use caret's native resampling rules and share the exact training indices.
+      .makeMLControl = function(y, method, number, repeats, p) {
+        index <- private$.withMLSeed(1236L, switch(
+          method,
+          cv = caret::createFolds(y, k = number, returnTrain = TRUE),
+          repeatedcv = caret::createMultiFolds(y, k = number, times = repeats),
+          boot = caret::createResample(y, times = number),
+          boot_all = caret::createResample(y, times = number),
+          stop("Unsupported ML resampling method: ", method)
+        ))
+        # Let caret generate correctly sized per-fit seeds from a fixed RNG state.
+        # This handles model-specific tuning grids and the extra boot_all fit.
+        caret::trainControl(
+          method = method,
+          number = number,
+          repeats = repeats,
+          p = p,
+          classProbs = TRUE,
+          savePredictions = TRUE,
+          index = index,
+          seeds = NULL,
+          allowParallel = FALSE
+        )
+      },
+
       .run = function() {
         
         if (!isTRUE(self$options$run))
@@ -191,9 +450,13 @@ caretClass <- if (requireNamespace('jmvcore', quietly = TRUE))
           sep = " | "
         )
         
-        if (is.null(private$.allCacheKey) || private$.allCacheKey != mainKey) {
+        # Invalidate fitted models when selected data values or row order change.
+        currentData <- data[, unique(c(dep, covs, facs)), drop = FALSE]
+        if (is.null(private$.allCacheKey) || private$.allCacheKey != mainKey ||
+            !identical(private$.allCacheData, currentData)) {
           private$.allCache <- NULL
           private$.allCacheKey <- mainKey
+          private$.allCacheData <- currentData
           
           private$.compCache <- NULL
           private$.compCacheKey <- NULL
@@ -210,7 +473,7 @@ caretClass <- if (requireNamespace('jmvcore', quietly = TRUE))
         
         
         if (is.null(private$.allCache)) {
-          private$.allCache <- private$.computeFIT()
+          private$.allCache <- private$.withMLSeed(1234L, private$.computeFIT())
         }
         all <- private$.allCache        
         
@@ -234,30 +497,27 @@ caretClass <- if (requireNamespace('jmvcore', quietly = TRUE))
         }
         
         # Model information-----------
-        self$results$text$setContent(all$fit)
+        private$.fillModelInfo(all$fit)
+        private$.saveMLPlots(all$fit)
         
         # Compare models--------------
         if (isTRUE(self$options$accu) || isTRUE(self$options$kapp) || isTRUE(self$options$plot7)) {
           
           if (is.null(private$.compCache)) {
-            ctrl.comp <- caret::trainControl(
-              method = me,
-              number = num,
-              repeats = rep,
-              p = per,
-              classProbs = TRUE,
-              savePredictions = TRUE
+            ctrl.comp <- private$.makeMLControl(
+              y = all$train[[dep]], method = me, number = num,
+              repeats = rep, p = per
             )
             
             algorithmList <- strsplit(self$options$ml, ',')[[1]]
             
-            models <- caretEnsemble::caretList(
+            models <- private$.withMLSeed(1237L, caretEnsemble::caretList(
               all$formula,
               data = all$train,
               trControl = ctrl.comp,
               methodList = algorithmList,
               tuneLength = tune1
-            )
+            ))
             
             results <- caret::resamples(models)
             
@@ -320,7 +580,7 @@ caretClass <- if (requireNamespace('jmvcore', quietly = TRUE))
         if (isTRUE(self$options$plot1)) {
           
           vi <- tryCatch(
-            caret::varImp(all$fit),
+            private$.withMLSeed(1238L, caret::varImp(all$fit)),
             error = function(e) NULL
           )
           
@@ -356,14 +616,14 @@ caretClass <- if (requireNamespace('jmvcore', quietly = TRUE))
           if (!is.null(all$dummies_model))
             new_data <- data.frame(predict(all$dummies_model, newdata = new_data))
           
-          pred <- predict(all$fit, new_data)
+          pred <- private$.withMLSeed(1239L, predict(all$fit, new_data))
           
           self$results$pred$setValues(pred)
           self$results$pred$setRowNums(rownames(new_data))
         }
         
         # Predict with train set-----------------
-        pred.tr <- predict(all$fit, all$train)
+        pred.tr <- private$.withMLSeed(1239L, predict(all$fit, all$train))
         
         # # Confusion matrix(train set)---------------------------
         # # Use positive parameter only if it's specified and valid
@@ -515,11 +775,11 @@ caretClass <- if (requireNamespace('jmvcore', quietly = TRUE))
         }
         
         # Predict with test set-----------------
-        pred <- predict(all$fit, all$test)
+        pred <- private$.withMLSeed(1239L, predict(all$fit, all$test))
         
         # ROC curve with test set------
         if (self$options$plot3 == TRUE) {
-          pro <- predict(all$fit, all$test, type = 'prob') 
+          pro <- private$.withMLSeed(1239L, predict(all$fit, all$test, type = 'prob'))
           roct <- data.frame(pro, 
                              all$test[[dep]], 
                              Group = self$options$method)
@@ -530,7 +790,7 @@ caretClass <- if (requireNamespace('jmvcore', quietly = TRUE))
         
         # Confusion matrix (test set) ---------------------------
         # Predict with test set-----------------
-        pred <- predict(all$fit, all$test)
+        pred <- private$.withMLSeed(1239L, predict(all$fit, all$test))
         
         # 1. 실제/예측값 factor 변환 및 levels 통일 (train과 동일)
         actual.test <- as.factor(all$test[[dep]])
@@ -720,50 +980,32 @@ caretClass <- if (requireNamespace('jmvcore', quietly = TRUE))
         TRUE
       },
       
-      .plot = function(image, ...) {
-        if (!self$options$plot)
-          return(FALSE)
-        
-        res <- private$.getEvalComp()
-        if (is.null(res) || is.null(res$roc))
-          return(FALSE)
-        
-        plot <- res$roc
-        print(plot)
+      .plot = function(image, ggtheme = NULL, ...) {
+        private$.renderROC(image)
+      },
+
+      .plot4 = function(image4, ggtheme = NULL, ...) {
+        private$.renderCurve(image4, ggtheme)
+      },
+
+      .plot2 = function(image2, ggtheme = NULL, theme = NULL, ...) {
+        st <- image2$state
+        if (is.null(st) || !nrow(st$data)) return(FALSE)
+        d <- st$data
+        d$x <- d[[st$params[1]]]
+        d$y <- d[[st$metric]]
+        other <- st$params[-1]
+        d$model <- if(length(other)) do.call(interaction,c(lapply(other,function(nm)
+          paste0(nm,'=',d[[nm]])),list(drop=TRUE,sep=', '))) else factor('Model')
+        p <- ggplot2::ggplot(d,ggplot2::aes(x=x,y=y,group=model,colour=model)) +
+          ggplot2::geom_point() + ggplot2::labs(x=st$params[1],y=st$metric,colour='Tuning parameters')
+        if(is.numeric(d$x)) p <- p + ggplot2::geom_line()
+        if(!length(other)) p <- p + ggplot2::guides(colour='none')
+        if(!is.null(ggtheme)) p <- p + ggtheme
+        print(p)
         TRUE
       },
-      
-      .plot4 = function(image4, ...) {
-        if (!self$options$plot4)
-          return(FALSE)
-        
-        res <- private$.getEvalComp()
-        if (is.null(res) || is.null(res$cc))
-          return(FALSE)
-        
-        plot4 <- res$cc
-        print(plot4)
-        TRUE
-      },
-      
-      .plot2 = function(image2, ggtheme, theme, ...) {
-        if (!self$options$plot2)
-          return(FALSE)
-        
-        all <- private$.allCache
-        
-        if (is.null(all) || is.null(all$fit))
-          return(FALSE)
-        
-        if (!inherits(all$fit, "train"))
-          return(FALSE)
-        
-        plot2 <- ggplot2::ggplot(all$fit)
-        plot2 <- plot2 + ggtheme
-        print(plot2)
-        TRUE
-      },
-      
+
       .plot1 = function(image1, ...) {
         if (is.null(image1$state))
           return(FALSE)
@@ -809,19 +1051,10 @@ caretClass <- if (requireNamespace('jmvcore', quietly = TRUE))
         TRUE
       },
       
-      .plot8 = function(image8, ...) {
-        if (!self$options$plot8)
-          return(FALSE)
-        
-        res1 <- private$.getEvalFit()
-        if (is.null(res1) || is.null(res1$roc))
-          return(FALSE)
-        
-        plot8 <- res1$roc
-        print(plot8)
-        TRUE
+      .plot8 = function(image8, ggtheme = NULL, ...) {
+        private$.renderROC(image8)
       },
-      
+
       .computeFIT = function() {
         trans <- self$options$trans
         mecon <- self$options$mecon
@@ -863,6 +1096,7 @@ caretClass <- if (requireNamespace('jmvcore', quietly = TRUE))
         test1 <- data[-split1, ]
         
         # Transformed dataset
+        set.seed(1235L)
         preProcValues <- caret::preProcess(train1, method = trans)
         self$results$text1$setContent(preProcValues)
         
@@ -890,36 +1124,32 @@ caretClass <- if (requireNamespace('jmvcore', quietly = TRUE))
         }
         
         # trainControl function-----------
-        ctrl <- caret::trainControl(
-          method = mecon,
-          number = number,
-          repeats = repeats,
-          p = per,
-          classProbs = T,
-          savePredictions = T
+        ctrl <- private$.makeMLControl(
+          y = train[[dep]], method = mecon, number = number,
+          repeats = repeats, p = per
         )
         
         # Training dataset---------------
-        fit <- caret::train(
+        fit <- private$.withMLSeed(1237L, caret::train(
           formula,
           data = train,
           method = method,
           tuneLength = tune,
           trControl = ctrl
-        )
+        ))
         
         # Compare ROC/calibration model: only when needed
         need_comp <- isTRUE(self$options$plot) || isTRUE(self$options$plot4)
         
         comp <- NULL
         if (need_comp && !is.null(cm1) && nzchar(cm1)) {
-          comp <- caret::train(
+          comp <- private$.withMLSeed(1237L, caret::train(
             formula,
             data = train,
             method = cm1,
             tuneLength = tune,
             trControl = ctrl
-          )
+          ))
         }
         
         retlist <- list(

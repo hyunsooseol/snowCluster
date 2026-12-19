@@ -19,8 +19,20 @@ items:
       type:  Preformatted
 
     - name:  text
-      title: Model information 
-      type:  Preformatted
+      title: Model information
+      type: Table
+      clearWith:
+        - dep
+        - covs
+        - facs
+        - per
+        - method
+        - trans
+        - mecon
+        - number
+        - repeats
+        - tune
+      columns: []
 
     - name: over1
       title: 'Overall statistics with training set'
@@ -193,7 +205,6 @@ items:
       visible: (plot2)
       renderFun: .plot2
       refs: caret
-      requiresData: true
       clearWith:
         - dep
         - covs
@@ -214,7 +225,6 @@ items:
       visible: (plot8)
       renderFun: .plot8
       refs: MLeval
-      requiresData: true
       clearWith:
         - dep
         - covs
@@ -235,7 +245,6 @@ items:
       visible: (plot)
       renderFun: .plot
       refs: MLeval
-      requiresData: true
       clearWith:
         - dep
         - covs
@@ -257,7 +266,6 @@ items:
       visible: (plot4)
       renderFun: .plot4
       refs: MLeval
-      requiresData: true
       clearWith:
         - dep
         - covs

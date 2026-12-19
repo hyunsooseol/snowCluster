@@ -432,10 +432,22 @@ caretResults <- if (requireNamespace("jmvcore", quietly=TRUE)) R6::R6Class(
                 options=options,
                 name="text1",
                 title="Pre-processing"))
-            self$add(jmvcore::Preformatted$new(
+            self$add(jmvcore::Table$new(
                 options=options,
                 name="text",
-                title="Model information"))
+                title="Model information",
+                clearWith=list(
+                    "dep",
+                    "covs",
+                    "facs",
+                    "per",
+                    "method",
+                    "trans",
+                    "mecon",
+                    "number",
+                    "repeats",
+                    "tune"),
+                columns=list()))
             self$add(jmvcore::Table$new(
                 options=options,
                 name="over1",
@@ -613,7 +625,6 @@ caretResults <- if (requireNamespace("jmvcore", quietly=TRUE)) R6::R6Class(
                 visible="(plot2)",
                 renderFun=".plot2",
                 refs="caret",
-                requiresData=TRUE,
                 clearWith=list(
                     "dep",
                     "covs",
@@ -634,7 +645,6 @@ caretResults <- if (requireNamespace("jmvcore", quietly=TRUE)) R6::R6Class(
                 visible="(plot8)",
                 renderFun=".plot8",
                 refs="MLeval",
-                requiresData=TRUE,
                 clearWith=list(
                     "dep",
                     "covs",
@@ -655,7 +665,6 @@ caretResults <- if (requireNamespace("jmvcore", quietly=TRUE)) R6::R6Class(
                 visible="(plot)",
                 renderFun=".plot",
                 refs="MLeval",
-                requiresData=TRUE,
                 clearWith=list(
                     "dep",
                     "covs",
@@ -677,7 +686,6 @@ caretResults <- if (requireNamespace("jmvcore", quietly=TRUE)) R6::R6Class(
                 visible="(plot4)",
                 renderFun=".plot4",
                 refs="MLeval",
-                requiresData=TRUE,
                 clearWith=list(
                     "dep",
                     "covs",
@@ -982,7 +990,7 @@ caretBase <- if (requireNamespace("jmvcore", quietly=TRUE)) R6::R6Class(
 #'   \code{results$instructions} \tab \tab \tab \tab \tab a html \cr
 #'   \code{results$progressBarHTML} \tab \tab \tab \tab \tab a html \cr
 #'   \code{results$text1} \tab \tab \tab \tab \tab a preformatted \cr
-#'   \code{results$text} \tab \tab \tab \tab \tab a preformatted \cr
+#'   \code{results$text} \tab \tab \tab \tab \tab a table \cr
 #'   \code{results$over1} \tab \tab \tab \tab \tab a table \cr
 #'   \code{results$over} \tab \tab \tab \tab \tab a table \cr
 #'   \code{results$tra} \tab \tab \tab \tab \tab a table \cr
@@ -1005,9 +1013,9 @@ caretBase <- if (requireNamespace("jmvcore", quietly=TRUE)) R6::R6Class(
 #'
 #' Tables can be converted to data frames with \code{asDF} or \code{\link{as.data.frame}}. For example:
 #'
-#' \code{results$over1$asDF}
+#' \code{results$text$asDF}
 #'
-#' \code{as.data.frame(results$over1)}
+#' \code{as.data.frame(results$text)}
 #'
 #' @export
 caret <- function(
